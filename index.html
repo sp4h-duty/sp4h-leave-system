@@ -19,6 +19,7 @@
     input[type="checkbox"] { width: auto; margin-right: 8px; transform: scale(1.3); }
     .check-row { display: flex; align-items: center; margin-top: 12px; font-size: 16px; color: var(--text); }
     button { width: 100%; padding: 14px; border: none; border-radius: 10px; font-size: 18px; font-weight: bold; cursor: pointer; margin-top: 14px; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
     .btn-primary { background: var(--primary); color: #fff; }
     .btn-danger { background: var(--danger); color: #fff; }
     .btn-warn { background: var(--warn); color: #fff; }
@@ -32,6 +33,10 @@
     .filter-box input, .filter-box select { padding: 9px 10px; font-size: 16px; }
     .filter-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; gap: 8px; flex-wrap: wrap; }
     .filter-count { font-size: 14px; color: #475569; font-weight: 600; }
+    .batch-bar { background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 10px; padding: 10px 12px; margin-bottom: 12px; }
+    .batch-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .batch-actions .filter-count { margin-left: auto; color: #065f46; }
+    .btn-batch { margin-top: 10px; padding: 11px; font-size: 17px; }
     .badge { display: inline-block; padding: 4px 10px; border-radius: 12px; font-size: 14px; font-weight: bold; white-space: nowrap; }
     .bg-id { background: #334155; color: #fff; margin-right: 6px; font-size: 14px; padding: 2px 8px; border-radius: 6px; vertical-align: middle; }
     .bg-wait { background: #fff3e0; color: #e65100; }
@@ -44,9 +49,12 @@
     .bal-num { font-size: 28px; font-weight: bold; color: var(--primary); margin: 6px 0; line-height: 1.2; }
     .bal-unit { font-size: 15px; color: #555; font-weight: normal; }
     .bal-sub { font-size: 14px; color: #666; line-height: 1.4; }
-    .list-item { position: relative; overflow: hidden; border-bottom: 1px solid #e5e7eb; padding: 14px 4px; }
+    .list-item { position: relative; overflow: hidden; border-bottom: 1px solid #e5e7eb; padding: 14px 4px; transition: background 0.15s; }
     .list-item:last-child { border-bottom: none; }
     .list-item.has-watermark { min-height: 98px; padding-right: 126px; }
+    .list-item.item-selected { background: #f0fdf4; border-left: 4px solid var(--primary); padding-left: 10px; border-radius: 8px; }
+    .pending-check-label { display: flex; align-items: center; gap: 6px; margin: 0; cursor: pointer; flex: 1; min-width: 180px; }
+    .pending-check-label input[type="checkbox"] { transform: scale(1.45); margin: 0 6px 0 2px; accent-color: var(--primary); flex-shrink: 0; }
     .item-content { position: relative; z-index: 2; }
     .item-title { font-size: 18px; font-weight: bold; color: #111; line-height: 1.45; }
     .item-main { font-size: 16px; color: #222; margin-top: 6px; line-height: 1.5; }
@@ -248,6 +256,16 @@
           <button class="btn-outline btn-xs" onclick="clearPendingFilter()">清除篩選</button>
         </div>
       </div>
+
+      <div id="pending-batch-bar" class="batch-bar hidden">
+        <div class="batch-actions">
+          <button type="button" class="btn-outline btn-xs" onclick="selectAllVisiblePending()">全選目前顯示</button>
+          <button type="button" class="btn-outline btn-xs" onclick="clearPendingSelection()">取消全選</button>
+          <span id="pending-selected-count" class="filter-count">已選 0 筆</span>
+        </div>
+        <button id="btn-batch-approve" type="button" class="btn-primary btn-batch" onclick="submitBatchApprove()" disabled>批次核准（0 筆）</button>
+      </div>
+
       <div id="pending-list"></div>
     </div>
 
@@ -395,6 +413,8 @@
   let currentUserId = "";
   let appData = {};
   let latestOverviewData = null;
+  let currentFilteredPending = [];
+  let selectedPendingIds = new Set();
   let editingRequestId = null;
   let activeApiCount = 0;
 
@@ -773,6 +793,33 @@
     renderPendingList();
   }
 
+  function updateBatchBarUI() {
+    const count = selectedPendingIds.size;
+    document.getElementById('pending-selected-count').innerText = `已選 ${count} / ${currentFilteredPending.length} 筆`;
+    const btn = document.getElementById('btn-batch-approve');
+    btn.disabled = (count === 0);
+    btn.innerText = `批次核准（${count} 筆）`;
+  }
+
+  function togglePendingSelect(requestId, isChecked) {
+    if (isChecked) selectedPendingIds.add(requestId);
+    else selectedPendingIds.delete(requestId);
+
+    const cardEl = document.getElementById('pending-card-' + requestId);
+    if (cardEl) cardEl.classList.toggle('item-selected', isChecked);
+    updateBatchBarUI();
+  }
+
+  function selectAllVisiblePending() {
+    currentFilteredPending.forEach(r => selectedPendingIds.add(r.表單編號));
+    renderPendingList();
+  }
+
+  function clearPendingSelection() {
+    selectedPendingIds.clear();
+    renderPendingList();
+  }
+
   function renderPendingList() {
     const u = appData.user || {};
     const allPending = appData.pendingReviews || [];
@@ -784,11 +831,21 @@
       if (stuFilter && formatStuId(r.學號) !== stuFilter) return false;
       return true;
     });
+    currentFilteredPending = filtered;
+
+    // 僅保留目前畫面上可見項目的勾選狀態，防止誤核隱藏中的其他班級
+    const visibleIdSet = new Set(filtered.map(r => r.表單編號));
+    selectedPendingIds.forEach(id => {
+      if (!visibleIdSet.has(id)) selectedPendingIds.delete(id);
+    });
 
     const isFiltered = (clsFilter !== 'ALL' || stuFilter !== '');
     document.getElementById('pending-filter-count').innerText = isFiltered
       ? `篩選結果：${filtered.length} 筆（共 ${allPending.length} 筆待審）`
       : `目前待審共 ${allPending.length} 筆`;
+
+    document.getElementById('pending-batch-bar').classList.toggle('hidden', filtered.length === 0);
+    updateBatchBarUI();
 
     const emptyMsg = allPending.length === 0
       ? '目前無待簽核案件'
@@ -796,14 +853,18 @@
 
     document.getElementById('pending-list').innerHTML = filtered.map(r => {
       const trail = buildApprovalTrail(r);
+      const isChecked = selectedPendingIds.has(r.表單編號);
       const l1DirectTag = (u.角色 === 'L1' && Number(r.請假時數) <= L1_FINAL_HOURS_MAX)
         ? ' <span class="badge bg-ok">區隊長直接核准</span>'
         : '';
       return `
-        <div class="list-item">
+        <div id="pending-card-${r.表單編號}" class="list-item ${isChecked ? 'item-selected' : ''}">
           <div class="item-content">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-              <span class="item-title">${buildStuBadge(r.學號)}${r.姓名}（${r.所屬中隊 || ''} ${r.班級 || ''}）</span>
+              <label class="pending-check-label">
+                <input type="checkbox" ${isChecked ? 'checked' : ''} onchange="togglePendingSelect('${r.表單編號}', this.checked)">
+                <span class="item-title">${buildStuBadge(r.學號)}${r.姓名}（${r.所屬中隊 || ''} ${r.班級 || ''}）</span>
+              </label>
               <span class="badge bg-wait">${r.表單狀態}</span>
             </div>
             <div class="item-main">
@@ -819,6 +880,41 @@
           </div>
         </div>`;
     }).join('') || `<p class="empty-msg">${emptyMsg}</p>`;
+  }
+
+  async function submitBatchApprove() {
+    const selectedList = currentFilteredPending.filter(r => selectedPendingIds.has(r.表單編號));
+    if (selectedList.length === 0) return alert("請先勾選欲核准的案件");
+
+    const u = appData.user || {};
+    const revokeCount = selectedList.filter(r => String(r.表單狀態 || '').startsWith('撤銷待')).length;
+    const normalCount = selectedList.length - revokeCount;
+
+    const lines = [`確定要批次核准已選取的 ${selectedList.length} 筆案件嗎？`];
+    if (normalCount > 0) lines.push(`・一般請假：${normalCount} 筆`);
+    if (revokeCount > 0) lines.push(`・撤銷申請：${revokeCount} 筆（請確認已檢視撤銷原因）`);
+
+    if (u.角色 === 'L1') {
+      const directCnt = selectedList.filter(r => Number(r.請假時數) <= L1_FINAL_HOURS_MAX).length;
+      const escCnt = selectedList.length - directCnt;
+      const subParts = [];
+      if (directCnt > 0) subParts.push(`${directCnt} 筆 4 小時以內將直接核准結案`);
+      if (escCnt > 0) subParts.push(`${escCnt} 筆轉呈中/副中隊長`);
+      if (subParts.length > 0) lines.push(`（${subParts.join('，')}）`);
+    } else if (u.角色 === 'L2') {
+      const l3Cnt = selectedList.filter(r => Number(r.請假時數) >= L3_HOURS_THRESHOLD).length;
+      if (l3Cnt > 0) lines.push(`（其中 ${l3Cnt} 筆滿 72 小時將呈送大/副大隊長批准）`);
+    }
+
+    if (!confirm(lines.join('\n'))) return;
+
+    const res = await apiCall({
+      action: 'batchApproveLeaves',
+      userId: currentUserId,
+      requestIds: selectedList.map(r => r.表單編號)
+    });
+    alert((res && res.message) ? res.message : "批次核准完成！");
+    location.reload();
   }
 
   function buildApprovalTrail(r) {
@@ -1038,8 +1134,8 @@
     const autoAssign = document.getElementById('ad-autoAssign').checked;
     if (!typeName) return alert("請輸入假別名稱");
     if (!isUnl && (!defaultHours || Number(defaultHours) <= 0)) return alert("請輸入年度預設時數");
-    await apiCall({ action: 'addLeaveType', userId: currentUserId, typeName, defaultHours, autoAssign });
-    alert("已成功新增假別！");
+    const res = await apiCall({ action: 'addLeaveType', userId: currentUserId, typeName, defaultHours, autoAssign });
+    alert((res && res.message) ? res.message : "已成功新增假別！");
     location.reload();
   }
 
